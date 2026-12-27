@@ -52,6 +52,23 @@ void main() {
     }
   });
 
+  test('Töne sind passend zum Akkord geschrieben', () {
+    String tones(int root, Quality q) {
+      final chord = Chord(root, q);
+      return chord.pitchClasses
+          .map((pc) => chord.toneName(pc, german: true))
+          .join(' ');
+    }
+
+    expect(tones(4, Quality.major), 'E G# H');
+    expect(tones(9, Quality.major), 'A C# E');
+    expect(tones(0, Quality.minor), 'C Eb G');
+    expect(tones(5, Quality.minor), 'F Ab C');
+    expect(tones(8, Quality.major), 'Ab C Eb');
+    expect(tones(8, Quality.minor), 'G# H D#');
+    expect(tones(7, Quality.minor), 'G B D');
+  });
+
   test('schwache Akkorde kommen doppelt so oft', () {
     final chords = chordsFor(Instrument.piano, Level.beginner);
     final deck = ChordDeck(chords, weak: {chords[0]}, random: Random(3));

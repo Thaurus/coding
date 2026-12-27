@@ -111,7 +111,7 @@ void main() {
 
     await tester.tap(find.text('Noch eine Runde'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
-    expect(find.textContaining('· 0 Akkorde'), findsOneWidget);
+    expect(find.text('0 Akkorde'), findsOneWidget);
     expect(input.starts, 2);
   });
 

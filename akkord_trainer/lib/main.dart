@@ -2,10 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'chord_detector.dart';
 import 'chords.dart';
+import 'diagrams.dart';
 import 'practice_screen.dart';
 import 'progress.dart';
 import 'progress_screen.dart';
 import 'settings.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,17 +31,11 @@ class ChordTrainerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness brightness) => ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFFB5541C),
-        brightness: brightness,
-      ),
-    );
     return MaterialApp(
       title: 'Akkordtrainer',
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
+      theme: appTheme(Brightness.light),
+      darkTheme: appTheme(Brightness.dark),
       home: HomeScreen(initial: settings, progress: progress),
     );
   }
@@ -81,7 +77,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final text = Theme.of(context).textTheme;
     Widget heading(String label) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-      child: Text(label, style: text.titleMedium),
+      child: Text(
+        label,
+        style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+      ),
     );
 
     return Scaffold(
@@ -114,39 +113,45 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: SegmentedButton<Instrument>(
-                          segments: const [
-                            ButtonSegment(
-                              value: Instrument.guitar,
-                              label: Text('Gitarre'),
-                            ),
-                            ButtonSegment(
-                              value: Instrument.piano,
-                              label: Text('Klavier'),
-                            ),
+                        child: Row(
+                          children: [
+                            for (final instrument in [
+                              Instrument.guitar,
+                              Instrument.piano,
+                            ]) ...[
+                              if (instrument == Instrument.piano)
+                                const SizedBox(width: 12),
+                              Expanded(
+                                child: _InstrumentCard(
+                                  instrument: instrument,
+                                  selected: _settings.instrument == instrument,
+                                  onTap: () => _update(
+                                    _settings.copyWith(instrument: instrument),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
-                          selected: {_settings.instrument},
-                          onSelectionChanged: (s) =>
-                              _update(_settings.copyWith(instrument: s.single)),
                         ),
                       ),
                       heading('Akkorde'),
-                      RadioGroup<Level>(
-                        groupValue: _settings.level,
-                        onChanged: (level) =>
-                            _update(_settings.copyWith(level: level)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Column(
+                          spacing: 8,
                           children: [
                             for (final level in Level.values)
-                              RadioListTile<Level>(
-                                value: level,
-                                title: Text(switch (level) {
+                              _LevelCard(
+                                title: switch (level) {
                                   Level.beginner => 'Einstieg',
                                   Level.triads => 'Alle Dur und Moll',
                                   Level.sevenths => 'Septakkorde',
                                   Level.songs => 'Liedfolgen',
-                                }),
-                                subtitle: Text(_levelInfo(level)),
+                                },
+                                info: _levelInfo(level),
+                                selected: _settings.level == level,
+                                onTap: () =>
+                                    _update(_settings.copyWith(level: level)),
                               ),
                           ],
                         ),
@@ -208,13 +213,146 @@ class _HomeScreenState extends State<HomeScreen> {
                         );
                         if (mounted) setState(() {}); // neuer Bestwert
                       },
-                      child: const Text('Üben'),
+                      child: const Text(
+                        'Üben',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Antippbare Fläche, von der in einer Gruppe genau eine gewählt ist.
+class _ChoiceSurface extends StatelessWidget {
+  const _ChoiceSurface({
+    required this.selected,
+    required this.onTap,
+    required this.child,
+  });
+
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      inMutuallyExclusiveGroup: true,
+      checked: selected,
+      child: Material(
+        color: selected ? scheme.primaryContainer : scheme.surfaceContainer,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: selected ? scheme.primary : scheme.outlineVariant,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: InkWell(onTap: onTap, child: child),
+      ),
+    );
+  }
+}
+
+class _InstrumentCard extends StatelessWidget {
+  const _InstrumentCard({
+    required this.instrument,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Instrument instrument;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => _ChoiceSurface(
+    selected: selected,
+    onTap: onTap,
+    child: Column(
+      children: [
+        SizedBox(
+          height: 84,
+          width: double.infinity,
+          child: CustomPaint(painter: InstrumentArt(instrument)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Text(
+            instrument == Instrument.guitar ? 'Gitarre' : 'Klavier',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _LevelCard extends StatelessWidget {
+  const _LevelCard({
+    required this.title,
+    required this.info,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String info;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return _ChoiceSurface(
+      selected: selected,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    info,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Icon(
+              selected ? Icons.check_circle : Icons.circle_outlined,
+              color: selected
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.outlineVariant,
+            ),
+          ],
         ),
       ),
     );

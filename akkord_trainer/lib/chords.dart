@@ -36,14 +36,20 @@ class Chord {
 
   bool get _isMinor => quality == Quality.minor || quality == Quality.min7;
 
-  String _rootName(bool german) =>
-      root == 3 ? 'Eb' : noteName(root, german: german, sharps: _isMinor);
+  /// Grundtöne, deren Akkorde man mit b statt mit # schreibt.
+  bool get _usesFlats => _isMinor
+      ? const {0, 2, 3, 5, 7, 10}.contains(root)
+      : const {0, 3, 5, 8, 10}.contains(root);
 
   String name({required bool german}) =>
-      '${_rootName(german)}${quality.suffix}';
+      '${toneName(root, german: german)}${quality.suffix}';
 
   String longName({required bool german}) =>
-      '${_rootName(german)}-${quality.label}';
+      '${toneName(root, german: german)}-${quality.label}';
+
+  /// Name eines Tons in der zum Akkord passenden Schreibweise.
+  String toneName(int note, {required bool german}) =>
+      noteName(note, german: german, sharps: !_usesFlats);
 
   /// Alle Tonklassen, Grundton zuerst.
   List<int> get pitchClasses => [

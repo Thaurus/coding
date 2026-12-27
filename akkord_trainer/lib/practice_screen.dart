@@ -10,6 +10,7 @@ import 'diagrams.dart';
 import 'mic.dart';
 import 'progress.dart';
 import 'settings.dart';
+import 'theme.dart';
 
 enum _MicState { starting, listening, denied, failed }
 
@@ -225,98 +226,135 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final green = dark ? const Color(0xFF81C995) : const Color(0xFF1E7D3C);
+    final scheme = Theme.of(context).colorScheme;
+    final green = successColor(context);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
 
     final diagram = Center(
       child: _showDiagram
           ? ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
+              constraints: const BoxConstraints(maxWidth: 560),
               child: ChordDiagram(
                 chord: _chord,
                 instrument: widget.settings.instrument,
+                germanNames: widget.settings.germanNames,
               ),
             )
-          : OutlinedButton.icon(
+          : FilledButton.tonalIcon(
               onPressed: () => setState(() => _showDiagram = true),
               icon: const Icon(Icons.visibility_outlined),
               label: const Text('Griff zeigen'),
             ),
     );
-    final prompt = _prompt(context, green);
+    final prompt = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: _prompt(context, green),
+    );
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.settings.timed
-              ? '$_secondsLeft s · $_countLabel'
-              : _countLabel,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      color: _success
+          ? Color.alphaBlend(green.withValues(alpha: 0.22), scheme.surface)
+          : scheme.surface,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Text(_countLabel),
+          actions: [
+            TextButton.icon(
+              onPressed: _success ? null : _skip,
+              icon: const Icon(Icons.skip_next),
+              label: const Text('Überspringen'),
+            ),
+            const SizedBox(width: 8),
+          ],
         ),
-        actions: [
-          TextButton.icon(
-            onPressed: _success ? null : _skip,
-            icon: const Icon(Icons.skip_next),
-            label: const Text('Überspringen'),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: Column(
-            children: [
-              Expanded(
-                child: landscape
-                    ? Row(
-                        children: [
-                          Expanded(
-                            child: Center(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: prompt,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 20),
-                          Expanded(child: diagram),
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          const SizedBox(height: 8),
-                          FittedBox(fit: BoxFit.scaleDown, child: prompt),
-                          const SizedBox(height: 24),
-                          Expanded(child: diagram),
-                        ],
-                      ),
-              ),
-              const SizedBox(height: 16),
-              _micStatus(context),
-            ],
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              children: [
+                if (widget.settings.timed) _countdown(context),
+                Expanded(
+                  child: landscape
+                      ? Row(
+                          children: [
+                            Expanded(child: Center(child: prompt)),
+                            const SizedBox(width: 20),
+                            Expanded(child: diagram),
+                          ],
+                        )
+                      : Column(
+                          children: [
+                            const SizedBox(height: 8),
+                            prompt,
+                            const SizedBox(height: 24),
+                            Expanded(child: diagram),
+                          ],
+                        ),
+                ),
+                const SizedBox(height: 16),
+                _micStatus(context),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
+  Widget _countdown(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = _secondsLeft <= 10 ? scheme.error : scheme.primary;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: LinearProgressIndicator(
+              value: _secondsLeft / _roundSeconds,
+              minHeight: 10,
+              borderRadius: BorderRadius.circular(5),
+              color: color,
+            ),
+          ),
+          SizedBox(
+            width: 56,
+            child: Text(
+              '$_secondsLeft s',
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _prompt(BuildContext context, Color green) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final german = widget.settings.germanNames;
-    final minorNames =
-        _chord.quality == Quality.minor || _chord.quality == Quality.min7;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          _chord.name(german: german),
-          style: theme.textTheme.displayLarge?.copyWith(
-            fontSize: 104,
-            height: 1.1,
-            fontWeight: FontWeight.w700,
-            color: _success ? green : theme.colorScheme.onSurface,
+        AnimatedScale(
+          scale: _success ? 1.12 : 1,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeOutBack,
+          child: Text(
+            _chord.name(german: german),
+            style: TextStyle(
+              fontSize: 108,
+              height: 1.15,
+              letterSpacing: -3,
+              fontWeight: FontWeight.w800,
+              color: _success ? green : scheme.onSurface,
+            ),
           ),
         ),
         SizedBox(
@@ -336,7 +374,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
               : Text(
                   _chord.longName(german: german),
                   style: theme.textTheme.titleLarge?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
         ),
@@ -348,11 +386,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: _ToneBadge(
-                  name: noteName(
-                    pc,
-                    german: german,
-                    sharps: minorNames && _chord.root != 3,
-                  ),
+                  name: _chord.toneName(pc, german: german),
                   heard: _hears(pc),
                   color: green,
                 ),
@@ -360,10 +394,21 @@ class _PracticeScreenState extends State<PracticeScreen> {
           ],
         ),
         const SizedBox(height: 16),
-        Text(
-          'Danach: ${_upcoming.name(german: german)}',
+        Text.rich(
+          TextSpan(
+            text: 'Danach  ',
+            children: [
+              TextSpan(
+                text: _upcoming.name(german: german),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
+          ),
           style: theme.textTheme.titleMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+            color: scheme.onSurfaceVariant,
           ),
         ),
       ],
@@ -396,7 +441,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     final db = 20 * log(max(_analysis.level, 1e-6)) / ln10;
     return Row(
       children: [
-        const Icon(Icons.mic_none),
+        Icon(Icons.mic, color: Theme.of(context).colorScheme.primary),
         const SizedBox(width: 12),
         Expanded(
           child: LinearProgressIndicator(

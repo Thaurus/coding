@@ -18,6 +18,7 @@ Oder eine APK bauen: `flutter build apk --release`
 - `lib/chord_detector.dart` – Erkennung (Spektrum → Töne → Vergleich)
 - `lib/practice_screen.dart` – Übungsbildschirm
 - `lib/diagrams.dart` – Griffbild und Klaviatur
+- `lib/theme.dart` – Farben
 - `lib/progress.dart` – Zeiten je Akkord und Bestwerte
 - `lib/mic.dart` – Mikrofon
 - `tool/eval.dart` – misst die Trefferquote mit echten Instrumentenaufnahmen
