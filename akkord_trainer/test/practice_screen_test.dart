@@ -6,6 +6,7 @@ import 'package:akkord_trainer/mic.dart';
 import 'package:akkord_trainer/practice_screen.dart';
 import 'package:akkord_trainer/progress.dart';
 import 'package:akkord_trainer/settings.dart';
+import 'package:akkord_trainer/songs.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -113,6 +114,37 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.text('0 Akkorde'), findsOneWidget);
     expect(input.starts, 2);
+  });
+
+  testWidgets('Lied läuft durch und lässt sich wiederholen', (tester) async {
+    final input = FakeInput();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PracticeScreen(
+          settings: const Settings(instrument: Instrument.piano, timed: true),
+          progress: Progress(),
+          song: Song('Test', '[C]Erste Zeile,\n[Am]zweite'),
+          input: input,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Erste\u00A0Zeile,'), findsOneWidget);
+    input.audio!.add(synth(c.pianoNotes));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('A-Moll'), findsOneWidget);
+    await tester.tap(find.byTooltip('Überspringen'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Lied geschafft!'), findsOneWidget);
+    expect(find.text('1 von 2 Akkorden gespielt.'), findsOneWidget);
+    await tester.tap(find.text('Noch einmal'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('C-Dur'), findsOneWidget);
   });
 
   testWidgets('Überspringen zählt nicht', (tester) async {

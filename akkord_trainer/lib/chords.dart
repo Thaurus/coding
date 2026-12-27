@@ -2,7 +2,7 @@ import 'dart:math';
 
 enum Instrument { piano, guitar }
 
-enum Level { beginner, triads, sevenths, songs }
+enum Level { beginner, triads, sevenths, songs, repertoire }
 
 enum Quality {
   major('', 'Dur', [0, 4, 7]),
@@ -172,7 +172,9 @@ List<Chord> chordsFor(Instrument instrument, Level level) {
       const Chord(4, Quality.minor),
       const Chord(9, Quality.minor),
     ],
-    Level.triads || Level.songs => all([Quality.major, Quality.minor]),
+    Level.triads ||
+    Level.songs ||
+    Level.repertoire => all([Quality.major, Quality.minor]),
     Level.sevenths => all([Quality.dom7, Quality.min7, Quality.maj7]),
   };
 }

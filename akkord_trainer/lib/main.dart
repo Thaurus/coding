@@ -7,6 +7,8 @@ import 'practice_screen.dart';
 import 'progress.dart';
 import 'progress_screen.dart';
 import 'settings.dart';
+import 'song_widgets.dart';
+import 'songs.dart';
 import 'theme.dart';
 
 Future<void> main() async {
@@ -59,6 +61,35 @@ class _HomeScreenState extends State<HomeScreen> {
     settings.save();
   }
 
+  Future<void> _start() async {
+    void practice(BuildContext context, Song song) =>
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PracticeScreen(
+              settings: _settings,
+              progress: widget.progress,
+              song: song,
+            ),
+          ),
+        );
+    if (_settings.level == Level.repertoire) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              SongListScreen(settings: _settings, onSelected: practice),
+        ),
+      );
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            PracticeScreen(settings: _settings, progress: widget.progress),
+      ),
+    );
+    if (mounted) setState(() {}); // neuer Bestwert
+  }
+
   String _levelInfo(Level level) => switch (level) {
     Level.beginner => chordsFor(
       _settings.instrument,
@@ -70,6 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
           : 'Alle 24 Akkorde, auch mit schwarzen Tasten',
     Level.sevenths => 'Vierklänge: 7, m7 und maj7',
     Level.songs => 'Akkorde, wie sie in Liedern aufeinander folgen',
+    Level.repertoire => 'Bekannte Lieder mit Text durchspielen',
   };
 
   @override
@@ -147,6 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   Level.triads => 'Alle Dur und Moll',
                                   Level.sevenths => 'Septakkorde',
                                   Level.songs => 'Liedfolgen',
+                                  Level.repertoire => 'Echte Lieder',
                                 },
                                 info: _levelInfo(level),
                                 selected: _settings.level == level,
@@ -170,15 +203,17 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      SwitchListTile(
-                        title: const Text('Auf Zeit'),
-                        subtitle: Text(
-                          'So viele Akkorde wie möglich in 60 Sekunden. '
-                          'Bestwert: ${widget.progress.bestFor(_settings.instrument, _settings.level)}',
+                      if (_settings.level != Level.repertoire)
+                        SwitchListTile(
+                          title: const Text('Auf Zeit'),
+                          subtitle: Text(
+                            'So viele Akkorde wie möglich in 60 Sekunden. '
+                            'Bestwert: ${widget.progress.bestFor(_settings.instrument, _settings.level)}',
+                          ),
+                          value: _settings.timed,
+                          onChanged: (v) =>
+                              _update(_settings.copyWith(timed: v)),
                         ),
-                        value: _settings.timed,
-                        onChanged: (v) => _update(_settings.copyWith(timed: v)),
-                      ),
                       SwitchListTile(
                         title: const Text('Griffbild zeigen'),
                         subtitle: const Text('Aus: auswendig spielen'),
@@ -202,20 +237,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     width: double.infinity,
                     height: 56,
                     child: FilledButton(
-                      onPressed: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => PracticeScreen(
-                              settings: _settings,
-                              progress: widget.progress,
-                            ),
-                          ),
-                        );
-                        if (mounted) setState(() {}); // neuer Bestwert
-                      },
-                      child: const Text(
-                        'Üben',
-                        style: TextStyle(
+                      onPressed: _start,
+                      child: Text(
+                        _settings.level == Level.repertoire
+                            ? 'Lied wählen'
+                            : 'Üben',
+                        style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w700,
                         ),

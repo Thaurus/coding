@@ -15,6 +15,7 @@ Oder eine APK bauen: `flutter build apk --release`
 ## Aufbau
 
 - `lib/chords.dart` – Akkorde, Griffe, Zufallsreihenfolge
+- `lib/songs.dart` – Lieder mit Text; neue einfach dort ergänzen
 - `lib/chord_detector.dart` – Erkennung (Spektrum → Töne → Vergleich)
 - `lib/practice_screen.dart` – Übungsbildschirm
 - `lib/diagrams.dart` – Griffbild und Klaviatur

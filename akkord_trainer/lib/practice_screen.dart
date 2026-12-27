@@ -10,6 +10,8 @@ import 'diagrams.dart';
 import 'mic.dart';
 import 'progress.dart';
 import 'settings.dart';
+import 'song_widgets.dart';
+import 'songs.dart';
 import 'theme.dart';
 
 enum _MicState { starting, listening, denied, failed }
@@ -19,12 +21,16 @@ class PracticeScreen extends StatefulWidget {
     super.key,
     required this.settings,
     required this.progress,
+    this.song,
     this.input,
     this.deck,
   });
 
   final Settings settings;
   final Progress progress;
+
+  /// Lied zum Durchspielen; ohne Lied wird endlos oder auf Zeit geübt.
+  final Song? song;
   final AudioInput? input;
   final Deck? deck;
 
@@ -56,12 +62,19 @@ class _PracticeScreenState extends State<PracticeScreen> {
   bool _success = false;
   int _solved = 0;
 
+  /// Position im Lied.
+  int _step = 0;
+  bool _songFinished = false;
+
+  bool get _timed => widget.settings.timed && widget.song == null;
+
   /// Start und Stopp laufen nacheinander, damit ein schneller App-Wechsel
   /// nicht zwei Aufnahmen gleichzeitig öffnet.
   Future<void> _micQueue = Future.value();
 
   Deck _createDeck() {
     final Settings(:instrument, :level) = widget.settings;
+    if (widget.song case final song?) return SongDeck(song);
     if (level == Level.songs) return ProgressionDeck();
     final chords = chordsFor(instrument, level);
     return ChordDeck(chords, weak: widget.progress.weakest(instrument, chords));
@@ -75,7 +88,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       onResume: () => _enqueue(_startListening),
     );
     _enqueue(_startListening);
-    if (widget.settings.timed) {
+    if (_timed) {
       _clock = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     }
   }
@@ -141,7 +154,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   String get _countLabel => _solved == 1 ? '1 Akkord' : '$_solved Akkorde';
 
-  bool get _roundOver => widget.settings.timed && _secondsLeft <= 0;
+  bool get _roundOver => _timed && _secondsLeft <= 0;
 
   void _enqueue(Future<void> Function() action) {
     _micQueue = _micQueue.then((_) => action()).catchError((Object e) {
@@ -186,6 +199,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     for (final analysis in _analyzer.addBytes(bytes)) {
       setState(() => _analysis = analysis);
       if (!_success &&
+          !_songFinished &&
           _matcher.add(analysis, _chord, widget.settings.strictness)) {
         _onSuccess();
       }
@@ -207,8 +221,45 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _nextChord();
   }
 
+  Future<void> _finishSong() async {
+    setState(() => _songFinished = true);
+    final again = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Lied geschafft!'),
+        content: Text(
+          '$_solved von ${widget.song!.chords.length} Akkorden gespielt.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Anderes Lied'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Noch einmal'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (again != true) return Navigator.pop(context);
+    _solved = 0;
+    _step = -1;
+    _songFinished = false;
+    _nextChord();
+  }
+
   void _nextChord() {
     _nextTimer?.cancel();
+    if (widget.song case final song?) {
+      if (_step + 1 == song.chords.length) {
+        _finishSong();
+        return;
+      }
+      _step++;
+    }
     _matcher.reset();
     _watch.reset();
     setState(() {
@@ -260,13 +311,20 @@ class _PracticeScreenState extends State<PracticeScreen> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-          title: Text(_countLabel),
+          title: Text(widget.song?.title ?? _countLabel),
           actions: [
-            TextButton.icon(
-              onPressed: _success ? null : _skip,
-              icon: const Icon(Icons.skip_next),
-              label: const Text('Überspringen'),
-            ),
+            if (widget.song == null)
+              TextButton.icon(
+                onPressed: _success ? null : _skip,
+                icon: const Icon(Icons.skip_next),
+                label: const Text('Überspringen'),
+              )
+            else
+              IconButton(
+                onPressed: _success ? null : _skip,
+                icon: const Icon(Icons.skip_next),
+                tooltip: 'Überspringen',
+              ),
             const SizedBox(width: 8),
           ],
         ),
@@ -275,7 +333,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             child: Column(
               children: [
-                if (widget.settings.timed) _countdown(context),
+                if (_timed) _countdown(context),
+                if (widget.song case final song?)
+                  LinearProgressIndicator(
+                    value: _step / song.chords.length,
+                    minHeight: 6,
+                    borderRadius: BorderRadius.circular(3),
+                    semanticsLabel: 'Fortschritt im Lied',
+                  ),
                 Expanded(
                   child: landscape
                       ? Row(
@@ -394,23 +459,26 @@ class _PracticeScreenState extends State<PracticeScreen> {
           ],
         ),
         const SizedBox(height: 16),
-        Text.rich(
-          TextSpan(
-            text: 'Danach  ',
-            children: [
-              TextSpan(
-                text: _upcoming.name(german: german),
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurface,
+        if (widget.song case final song?)
+          SongLyrics(song: song, step: _step, germanNames: german)
+        else
+          Text.rich(
+            TextSpan(
+              text: 'Danach  ',
+              children: [
+                TextSpan(
+                  text: _upcoming.name(german: german),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
-          style: theme.textTheme.titleMedium?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
       ],
     );
   }
