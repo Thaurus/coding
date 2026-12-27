@@ -1,0 +1,452 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'chord_detector.dart';
+import 'chords.dart';
+import 'diagrams.dart';
+import 'mic.dart';
+import 'progress.dart';
+import 'settings.dart';
+
+enum _MicState { starting, listening, denied, failed }
+
+class PracticeScreen extends StatefulWidget {
+  const PracticeScreen({
+    super.key,
+    required this.settings,
+    required this.progress,
+    this.input,
+    this.deck,
+  });
+
+  final Settings settings;
+  final Progress progress;
+  final AudioInput? input;
+  final Deck? deck;
+
+  @override
+  State<PracticeScreen> createState() => _PracticeScreenState();
+}
+
+class _PracticeScreenState extends State<PracticeScreen> {
+  static const _successPause = Duration(milliseconds: 900);
+  static const _roundSeconds = 60;
+
+  late final AudioInput _input = widget.input ?? MicInput();
+  late final Deck _deck = widget.deck ?? _createDeck();
+  late final AppLifecycleListener _lifecycle;
+  final _matcher = ChordMatcher();
+
+  ChordAnalyzer _analyzer = ChordAnalyzer();
+  StreamSubscription<Uint8List>? _audio;
+  Timer? _nextTimer;
+  Timer? _clock;
+
+  late Chord _chord = _deck.next();
+  late Chord _upcoming = _deck.next();
+  final _watch = Stopwatch();
+  int _secondsLeft = _roundSeconds;
+  late bool _showDiagram = widget.settings.showDiagram;
+  Analysis _analysis = const Analysis(0, []);
+  _MicState _mic = _MicState.starting;
+  bool _success = false;
+  int _solved = 0;
+
+  /// Start und Stopp laufen nacheinander, damit ein schneller App-Wechsel
+  /// nicht zwei Aufnahmen gleichzeitig öffnet.
+  Future<void> _micQueue = Future.value();
+
+  Deck _createDeck() {
+    final Settings(:instrument, :level) = widget.settings;
+    if (level == Level.songs) return ProgressionDeck();
+    final chords = chordsFor(instrument, level);
+    return ChordDeck(chords, weak: widget.progress.weakest(instrument, chords));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onPause: () => _enqueue(_stopListening),
+      onResume: () => _enqueue(_startListening),
+    );
+    _enqueue(_startListening);
+    if (widget.settings.timed) {
+      _clock = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    }
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    _lifecycle.dispose();
+    _nextTimer?.cancel();
+    _enqueue(() async {
+      await _stopListening();
+      await _input.dispose();
+    });
+    super.dispose();
+  }
+
+  /// Zählt nur, solange zugehört wird: Berechtigungsdialog und App-Wechsel
+  /// kosten keine Zeit.
+  void _tick() {
+    if (_audio == null) return;
+    setState(() => _secondsLeft--);
+    if (_secondsLeft > 0) return;
+    _clock?.cancel();
+    _nextTimer?.cancel();
+    _enqueue(_stopListening);
+    _showResult();
+  }
+
+  Future<void> _showResult() async {
+    final Settings(:instrument, :level) = widget.settings;
+    final isBest = widget.progress.recordRound(instrument, level, _solved);
+    final best = widget.progress.bestFor(instrument, level);
+    final again = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text(_countLabel),
+        content: Text(
+          isBest ? 'Neuer Bestwert!' : 'Dein Bestwert in dieser Stufe: $best',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Beenden'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Noch eine Runde'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (again != true) return Navigator.pop(context);
+    setState(() {
+      _solved = 0;
+      _secondsLeft = _roundSeconds;
+    });
+    _nextChord();
+    _enqueue(_startListening);
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  String get _countLabel => _solved == 1 ? '1 Akkord' : '$_solved Akkorde';
+
+  bool get _roundOver => widget.settings.timed && _secondsLeft <= 0;
+
+  void _enqueue(Future<void> Function() action) {
+    _micQueue = _micQueue.then((_) => action()).catchError((Object e) {
+      debugPrint('Mikrofon: $e');
+      _setMic(_MicState.failed);
+    });
+  }
+
+  void _setMic(_MicState state) {
+    if (mounted) setState(() => _mic = state);
+  }
+
+  Future<void> _startListening() async {
+    if (!mounted || _audio != null || _roundOver) return;
+    final stream = await _input.start();
+    if (stream == null) return _setMic(_MicState.denied);
+    _analyzer = ChordAnalyzer();
+    _matcher.reset();
+    _audio = stream.listen(
+      _onAudio,
+      onError: (Object e) => _setMic(_MicState.failed),
+    );
+    _watch.start();
+    _setMic(_MicState.listening);
+  }
+
+  Future<void> _stopListening() async {
+    if (_audio == null) return;
+    _watch.stop();
+    await _audio?.cancel();
+    _audio = null;
+    await _input.stop();
+  }
+
+  void _retryMic() {
+    _enqueue(_stopListening);
+    _enqueue(_startListening);
+  }
+
+  void _onAudio(Uint8List bytes) {
+    if (!mounted || _roundOver) return;
+    for (final analysis in _analyzer.addBytes(bytes)) {
+      setState(() => _analysis = analysis);
+      if (!_success &&
+          _matcher.add(analysis, _chord, widget.settings.strictness)) {
+        _onSuccess();
+      }
+    }
+  }
+
+  void _onSuccess() {
+    HapticFeedback.mediumImpact();
+    widget.progress.record(widget.settings.instrument, _chord, _watch.elapsed);
+    setState(() {
+      _success = true;
+      _solved++;
+    });
+    _nextTimer = Timer(_successPause, _nextChord);
+  }
+
+  void _skip() {
+    widget.progress.recordSkip(widget.settings.instrument, _chord);
+    _nextChord();
+  }
+
+  void _nextChord() {
+    _nextTimer?.cancel();
+    _matcher.reset();
+    _watch.reset();
+    setState(() {
+      _chord = _upcoming;
+      _upcoming = _deck.next();
+      _success = false;
+      _showDiagram = widget.settings.showDiagram;
+    });
+  }
+
+  bool _hears(int pitchClass) =>
+      _success ||
+      (!_analysis.isSilent &&
+          _analysis.tones[pitchClass] >= widget.settings.strictness.minTone);
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final green = dark ? const Color(0xFF81C995) : const Color(0xFF1E7D3C);
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+
+    final diagram = Center(
+      child: _showDiagram
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: ChordDiagram(
+                chord: _chord,
+                instrument: widget.settings.instrument,
+              ),
+            )
+          : OutlinedButton.icon(
+              onPressed: () => setState(() => _showDiagram = true),
+              icon: const Icon(Icons.visibility_outlined),
+              label: const Text('Griff zeigen'),
+            ),
+    );
+    final prompt = _prompt(context, green);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.settings.timed
+              ? '$_secondsLeft s · $_countLabel'
+              : _countLabel,
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: _success ? null : _skip,
+            icon: const Icon(Icons.skip_next),
+            label: const Text('Überspringen'),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            children: [
+              Expanded(
+                child: landscape
+                    ? Row(
+                        children: [
+                          Expanded(
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: prompt,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(child: diagram),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          const SizedBox(height: 8),
+                          FittedBox(fit: BoxFit.scaleDown, child: prompt),
+                          const SizedBox(height: 24),
+                          Expanded(child: diagram),
+                        ],
+                      ),
+              ),
+              const SizedBox(height: 16),
+              _micStatus(context),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _prompt(BuildContext context, Color green) {
+    final theme = Theme.of(context);
+    final german = widget.settings.germanNames;
+    final minorNames =
+        _chord.quality == Quality.minor || _chord.quality == Quality.min7;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _chord.name(german: german),
+          style: theme.textTheme.displayLarge?.copyWith(
+            fontSize: 104,
+            height: 1.1,
+            fontWeight: FontWeight.w700,
+            color: _success ? green : theme.colorScheme.onSurface,
+          ),
+        ),
+        SizedBox(
+          height: 32,
+          child: _success
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle, color: green),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Richtig!',
+                      style: theme.textTheme.titleLarge?.copyWith(color: green),
+                    ),
+                  ],
+                )
+              : Text(
+                  _chord.longName(german: german),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final pc in _chord.pitchClasses)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: _ToneBadge(
+                  name: noteName(
+                    pc,
+                    german: german,
+                    sharps: minorNames && _chord.root != 3,
+                  ),
+                  heard: _hears(pc),
+                  color: green,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Danach: ${_upcoming.name(german: german)}',
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _micStatus(BuildContext context) {
+    final message = switch (_mic) {
+      _MicState.denied =>
+        'Ohne Mikrofon kann die App dich nicht hören. Erlaube den Zugriff, '
+            'notfalls in den Android-Einstellungen der App.',
+      _MicState.failed =>
+        'Das Mikrofon ließ sich nicht starten. Vielleicht nutzt es gerade '
+            'eine andere App.',
+      _ => null,
+    };
+    if (message != null) {
+      return Row(
+        children: [
+          Expanded(child: Text(message)),
+          const SizedBox(width: 12),
+          FilledButton(
+            onPressed: _retryMic,
+            child: const Text('Erneut versuchen'),
+          ),
+        ],
+      );
+    }
+    // -56 dB (Stille) bis -10 dB auf die Balkenbreite abgebildet.
+    final db = 20 * log(max(_analysis.level, 1e-6)) / ln10;
+    return Row(
+      children: [
+        const Icon(Icons.mic_none),
+        const SizedBox(width: 12),
+        Expanded(
+          child: LinearProgressIndicator(
+            value: ((db + 56) / 46).clamp(0.0, 1.0),
+            minHeight: 8,
+            borderRadius: BorderRadius.circular(4),
+            semanticsLabel: 'Mikrofonpegel',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ToneBadge extends StatelessWidget {
+  const _ToneBadge({
+    required this.name,
+    required this.heard,
+    required this.color,
+  });
+
+  final String name;
+  final bool heard;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      label: heard ? '$name erkannt' : name,
+      excludeSemantics: true,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        width: 52,
+        height: 52,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: heard ? color : Colors.transparent,
+          border: Border.all(color: heard ? color : scheme.outline, width: 2),
+        ),
+        child: Text(
+          name,
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+            color: heard ? scheme.surface : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}
